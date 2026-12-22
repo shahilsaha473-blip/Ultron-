@@ -52,7 +52,8 @@ import javax.crypto.spec.GCMParameterSpec;
 public class MainActivity extends Activity {
     private static final String KEY_ALIAS = "ultron_nvidia_api_key";
     private static final String PREFS = "ultron_preferences";
-    private static final String DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b";
+    private static final String DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
+    private static final String RETIRED_MODEL = "nvidia/nemotron-3-super-120b-a12b";
     private static final int FILE_CHOOSER_REQUEST = 12;
     private static final int LOCATION_PERMISSION_REQUEST = 13;
     private static final int AUDIO_PERMISSION_REQUEST = 14;
@@ -316,8 +317,14 @@ public class MainActivity extends Activity {
     }
 
     private String getModel() {
-        return getSharedPreferences(PREFS, MODE_PRIVATE)
+        String model = getSharedPreferences(PREFS, MODE_PRIVATE)
                 .getString("model", DEFAULT_MODEL);
+        if (RETIRED_MODEL.equals(model)) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString("model", DEFAULT_MODEL).apply();
+            return DEFAULT_MODEL;
+        }
+        return model;
     }
 
     private void startSpeechRecognition(String language) {

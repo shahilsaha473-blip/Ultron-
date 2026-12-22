@@ -278,7 +278,7 @@ async function nvSample(msgs,o={}){
  try{
   const m=msgs.map(x=>({role:x.role,content:x.content})),tl=o.tools||[];
   for(let i=0;i<6;i++){
-   const req={model:window.Native?Native.getModel():(localStorage.getItem('nvModel')||'nvidia/nemotron-3-super-120b-a12b'),messages:m,max_tokens:2048};
+   const req={model:window.Native?Native.getModel():(localStorage.getItem('nvModel')||'nvidia/nemotron-3.5-lightning-30b-a3b'),messages:m,max_tokens:2048};
    if(tl.length)req.tools=tl.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema||{type:'object',properties:{}}}}));
    const [st,txt]=await nvPost(JSON.stringify(req));
    if(st!==200)throw Error('NVIDIA '+st+': '+txt.slice(0,200));
@@ -293,7 +293,7 @@ async function nvSample(msgs,o={}){
 }
 nvSample.limits=async()=>({});
 function nvSetup(){if(window.Native){Native.showSettings();return}const k=prompt('NVIDIA API key (khali chhodo to purani rahegi)');if(k&&k.trim())localStorage.setItem('nvKey',k.trim());
- const md=prompt('Model ID',localStorage.getItem('nvModel')||'nvidia/nemotron-3-super-120b-a12b');if(md)localStorage.setItem('nvModel',md.trim())}
+ const md=prompt('Model ID',localStorage.getItem('nvModel')||'nvidia/nemotron-3.5-lightning-30b-a3b');if(md)localStorage.setItem('nvModel',md.trim())}
 function nvModelChanged(model){localStorage.setItem('nvModel',model)}
 </script>
 <button type="button" onclick="nvSetup()" style="position:fixed;top:8px;left:8px;z-index:999;padding:6px 10px;border-radius:8px">NVIDIA Key</button>
