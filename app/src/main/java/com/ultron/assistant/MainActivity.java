@@ -472,21 +472,21 @@ public class MainActivity extends Activity {
                 if (textToSpeech != null) {
                     textToSpeech.stop();
                 }
+            });
+        }
 
-                @JavascriptInterface
-                public void startListening(String language) {
-                    runOnUiThread(() -> startSpeechRecognition(language));
-                }
+        @JavascriptInterface
+        public void startListening(String language) {
+            runOnUiThread(() -> startSpeechRecognition(language));
+        }
 
-                @JavascriptInterface
-                public void stopListening() {
-                    runOnUiThread(() -> {
-                        if (speechRecognizer != null) {
-                            speechRecognizer.stopListening();
-                        }
-                        notifySpeechState("idle", "stopped");
-                    });
+        @JavascriptInterface
+        public void stopListening() {
+            runOnUiThread(() -> {
+                if (speechRecognizer != null) {
+                    speechRecognizer.stopListening();
                 }
+                notifySpeechState("idle", "stopped");
             });
         }
     }
