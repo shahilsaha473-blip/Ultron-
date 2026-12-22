@@ -4,7 +4,7 @@ An Android personal assistant powered by NVIDIA's OpenAI-compatible chat-complet
 
 ## Features
 
-- Chat, voice input/output, photo picking, location sharing, and timers.
+- Chat, voice input/output with selectable installed voices and clearer speech tuning, photo picking, location sharing, and timers.
 - Save memories and contacts, configure app access, and add assistant tools.
 - Keep settings and chat history on the device.
 - Store the NVIDIA API key encrypted with AES-GCM using Android Keystore.

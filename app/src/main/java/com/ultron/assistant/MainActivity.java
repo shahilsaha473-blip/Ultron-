@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -41,6 +42,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.Locale;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -61,6 +65,7 @@ public class MainActivity extends Activity {
     private final ExecutorService requests = Executors.newSingleThreadExecutor();
     private WebView webView;
     private TextToSpeech textToSpeech;
+    private boolean textToSpeechReady;
     private SpeechRecognizer speechRecognizer;
     private ValueCallback<Uri[]> fileCallback;
     private GeolocationPermissions.Callback locationCallback;
@@ -73,7 +78,11 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.rgb(7, 11, 22));
         getWindow().setNavigationBarColor(Color.rgb(7, 11, 22));
         textToSpeech = new TextToSpeech(this, status -> {
-            if (status == TextToSpeech.ERROR) {
+            if (status == TextToSpeech.SUCCESS) {
+                textToSpeechReady = true;
+                selectVoice("", Locale.getDefault());
+                refreshAvailableVoices();
+            } else {
                 runOnUiThread(() -> Toast.makeText(this,
                         "Device text-to-speech could not be started.", Toast.LENGTH_LONG).show());
             }
@@ -416,6 +425,76 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
     }
 
+    private String getAvailableVoices() {
+        if (!textToSpeechReady || textToSpeech == null) {
+            return "[]";
+        }
+        Set<Voice> available = textToSpeech.getVoices();
+        if (available == null) {
+            return "[]";
+        }
+        org.json.JSONArray voices = new org.json.JSONArray();
+        for (Voice voice : available) {
+            if (voice.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) {
+                continue;
+            }
+            JSONObject item = new JSONObject();
+            try {
+                item.put("name", voice.getName());
+                item.put("lang", voice.getLocale().toLanguageTag());
+                item.put("localService", !voice.isNetworkConnectionRequired());
+                voices.put(item);
+            } catch (org.json.JSONException e) {
+                android.util.Log.w("UltronAI", "Could not list a device voice.", e);
+            }
+        }
+        return voices.toString();
+    }
+
+    private void selectVoice(String requestedName, Locale locale) {
+        if (textToSpeech == null || !textToSpeechReady) {
+            return;
+        }
+        Set<Voice> available = textToSpeech.getVoices();
+        if (available == null || available.isEmpty()) {
+            textToSpeech.setLanguage(locale);
+            return;
+        }
+        List<Voice> voices = new ArrayList<>(available);
+        Voice selected = null;
+        if (requestedName != null && !requestedName.isEmpty()) {
+            for (Voice voice : voices) {
+                if (requestedName.equals(voice.getName())) {
+                    selected = voice;
+                    break;
+                }
+            }
+        }
+        if (selected == null) {
+            selected = voices.stream()
+                    .filter(voice -> voice.getLocale().getLanguage().equals(locale.getLanguage()))
+                    .filter(voice -> !voice.getFeatures()
+                            .contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))
+                    .sorted(Comparator
+                            .comparing(Voice::getQuality, Comparator.reverseOrder())
+                            .thenComparingInt(Voice::getLatency)
+                            .thenComparing(Voice::isNetworkConnectionRequired))
+                    .findFirst()
+                    .orElse(null);
+        }
+        if (selected != null) {
+            textToSpeech.setVoice(selected);
+            textToSpeech.setLanguage(selected.getLocale());
+        } else {
+            textToSpeech.setLanguage(locale);
+        }
+    }
+
+    private void refreshAvailableVoices() {
+        runJavaScript("if(window.speechSynthesis&&speechSynthesis.onvoiceschanged)"
+                + "speechSynthesis.onvoiceschanged()");
+    }
+
     @Override
     protected void onDestroy() {
         if (webView != null) {
@@ -457,20 +536,22 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void speak(String text, float rate, float pitch, String language) {
+        public void speak(String text, float rate, float pitch, String language, String voiceName) {
             runOnUiThread(() -> {
-                if (textToSpeech == null) {
+                if (textToSpeech == null || !textToSpeechReady) {
                     return;
                 }
                 Locale locale = Locale.forLanguageTag(language);
-                int result = textToSpeech.setLanguage(locale);
+                selectVoice(voiceName, locale);
                 textToSpeech.setSpeechRate(Math.max(0.5f, Math.min(2f, rate)));
                 textToSpeech.setPitch(Math.max(0.5f, Math.min(2f, pitch)));
-                if (result != TextToSpeech.LANG_MISSING_DATA
-                        && result != TextToSpeech.LANG_NOT_SUPPORTED) {
-                    textToSpeech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ultron");
-                }
+                textToSpeech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ultron");
             });
+        }
+
+        @JavascriptInterface
+        public String getVoices() {
+            return getAvailableVoices();
         }
 
         @JavascriptInterface
