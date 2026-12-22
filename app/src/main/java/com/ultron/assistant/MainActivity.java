@@ -1,22 +1,35 @@
 package com.ultron.assistant;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
-import android.view.Gravity;
-import android.view.inputmethod.EditorInfo;
-import android.view.View;
-import android.widget.Button;
+import android.speech.tts.TextToSpeech;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import android.view.ViewGroup;
+import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 import android.widget.Toast;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -26,8 +39,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.Locale;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -35,344 +48,230 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.util.Base64;
 
 public class MainActivity extends Activity {
     private static final String KEY_ALIAS = "ultron_nvidia_api_key";
     private static final String PREFS = "ultron_preferences";
-    private static final String HISTORY_KEY = "conversation";
-    private static final String DEFAULT_MODEL = "meta/llama-3.1-8b-instruct";
-    private static final int BACKGROUND = Color.rgb(17, 18, 26);
-    private static final int SURFACE = Color.rgb(29, 30, 42);
-    private static final int ACCENT = Color.rgb(139, 124, 255);
-    private static final int TEXT = Color.rgb(239, 239, 247);
-    private static final int MUTED = Color.rgb(163, 164, 181);
+    private static final String DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b";
+    private static final int FILE_CHOOSER_REQUEST = 12;
+    private static final int LOCATION_PERMISSION_REQUEST = 13;
+    private static final int AUDIO_PERMISSION_REQUEST = 14;
 
-    private final List<ChatMessage> conversation = new ArrayList<>();
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private LinearLayout chatMessages;
-    private ScrollView chatScroll;
-    private EditText messageInput;
-    private Button sendButton;
-    private TextView modelLabel;
-    private boolean requestInProgress;
-    private int chatGeneration;
+    private final ExecutorService requests = Executors.newSingleThreadExecutor();
+    private WebView webView;
+    private TextToSpeech textToSpeech;
+    private SpeechRecognizer speechRecognizer;
+    private ValueCallback<Uri[]> fileCallback;
+    private GeolocationPermissions.Callback locationCallback;
+    private String locationOrigin;
+    private String pendingSpeechLanguage;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().setStatusBarColor(BACKGROUND);
-        getWindow().setNavigationBarColor(BACKGROUND);
-        buildScreen();
-        loadConversation();
-        renderConversation();
-    }
-
-    private void buildScreen() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BACKGROUND);
-        root.setPadding(dp(18), dp(8), dp(18), dp(12));
-
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(0, dp(8), 0, dp(14));
-
-        LinearLayout titleBlock = new LinearLayout(this);
-        titleBlock.setOrientation(LinearLayout.VERTICAL);
-        TextView title = label("Ultron AI", 22, TEXT);
-        title.setTypeface(null, Typeface.BOLD);
-        modelLabel = label(getModel(), 12, MUTED);
-        titleBlock.addView(title);
-        titleBlock.addView(modelLabel);
-        header.addView(titleBlock, new LinearLayout.LayoutParams(0, -2, 1));
-
-        Button keyButton = smallButton("API key");
-        keyButton.setOnClickListener(v -> showApiKeyDialog());
-        header.addView(keyButton);
-        Button newButton = smallButton("New");
-        newButton.setOnClickListener(v -> startNewChat());
-        header.addView(newButton);
-        root.addView(header);
-
-        chatScroll = new ScrollView(this);
-        chatScroll.setFillViewport(true);
-        chatMessages = new LinearLayout(this);
-        chatMessages.setOrientation(LinearLayout.VERTICAL);
-        chatMessages.setPadding(0, dp(8), 0, dp(12));
-        chatScroll.addView(chatMessages);
-        root.addView(chatScroll, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        LinearLayout composer = new LinearLayout(this);
-        composer.setGravity(Gravity.BOTTOM);
-        composer.setPadding(dp(8), dp(5), dp(5), dp(5));
-        composer.setBackground(roundRect(SURFACE, dp(18)));
-        messageInput = new EditText(this);
-        messageInput.setTextColor(TEXT);
-        messageInput.setHintTextColor(MUTED);
-        messageInput.setHint("Message Ultron...");
-        messageInput.setTextSize(16);
-        messageInput.setPadding(dp(10), dp(10), dp(10), dp(10));
-        messageInput.setBackgroundColor(Color.TRANSPARENT);
-        messageInput.setMinLines(1);
-        messageInput.setMaxLines(5);
-        messageInput.setInputType(InputType.TYPE_CLASS_TEXT
-                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        messageInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        messageInput.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEND) {
-                sendMessage();
-                return true;
+        getWindow().setStatusBarColor(Color.rgb(7, 11, 22));
+        getWindow().setNavigationBarColor(Color.rgb(7, 11, 22));
+        textToSpeech = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.ERROR) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "Device text-to-speech could not be started.", Toast.LENGTH_LONG).show());
             }
-            return false;
         });
-        composer.addView(messageInput, new LinearLayout.LayoutParams(0, -2, 1));
-        sendButton = new Button(this);
-        sendButton.setText("Send");
-        sendButton.setTextColor(Color.WHITE);
-        sendButton.setAllCaps(false);
-        sendButton.setBackground(roundRect(ACCENT, dp(14)));
-        sendButton.setOnClickListener(v -> sendMessage());
-        composer.addView(sendButton, new LinearLayout.LayoutParams(-2, dp(48)));
-        root.addView(composer);
 
-        setContentView(root);
+        webView = new WebView(this);
+        webView.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(true);
+        settings.setAllowContentAccess(true);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        webView.addJavascriptInterface(new NativeBridge(), "Native");
+        webView.setWebChromeClient(new AppChromeClient());
+        webView.setWebViewClient(new AppWebViewClient());
+        setContentView(webView);
+        webView.loadUrl("file:///android_asset/index.html");
     }
 
-    private void renderConversation() {
-        chatMessages.removeAllViews();
-        if (conversation.isEmpty()) {
-            TextView welcome = label("Namaste! Main Ultron AI hoon. Kuch bhi poochhein.", 16, MUTED);
-            welcome.setGravity(Gravity.CENTER);
-            welcome.setPadding(dp(24), dp(24), dp(24), dp(24));
-            chatMessages.addView(welcome, new LinearLayout.LayoutParams(-1, -1));
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != FILE_CHOOSER_REQUEST || fileCallback == null) {
             return;
         }
-        for (ChatMessage message : conversation) {
-            addBubble(message.role, message.content);
-        }
-        scrollToBottom();
+        Uri[] results = resultCode == RESULT_OK && data != null
+                ? WebChromeClient.FileChooserParams.parseResult(resultCode, data) : null;
+        fileCallback.onReceiveValue(results);
+        fileCallback = null;
     }
 
-    private void addBubble(String role, String content) {
-        LinearLayout wrapper = new LinearLayout(this);
-        wrapper.setOrientation(LinearLayout.VERTICAL);
-        wrapper.setGravity("user".equals(role) ? Gravity.END : Gravity.START);
-        wrapper.setPadding(0, dp(5), 0, dp(5));
-
-        TextView roleLabel = label("user".equals(role) ? "Aap" : "Ultron", 12, MUTED);
-        roleLabel.setPadding(dp(10), 0, dp(10), dp(3));
-        wrapper.addView(roleLabel);
-
-        TextView bubble = label(content, 16, TEXT);
-        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
-        bubble.setBackground(roundRect("user".equals(role)
-                ? Color.rgb(57, 51, 96) : SURFACE, dp(16)));
-        wrapper.addView(bubble, new LinearLayout.LayoutParams(
-                Math.min(getResources().getDisplayMetrics().widthPixels - dp(56), dp(420)), -2));
-        chatMessages.addView(wrapper);
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AUDIO_PERMISSION_REQUEST) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                startSpeechRecognition(pendingSpeechLanguage);
+            } else {
+                notifySpeechState("idle", "permission_denied");
+            }
+            return;
+        }
+        if (requestCode == LOCATION_PERMISSION_REQUEST && locationCallback != null) {
+            boolean granted = false;
+            for (int result : grantResults) {
+                granted |= result == PackageManager.PERMISSION_GRANTED;
+            }
+            locationCallback.invoke(locationOrigin, granted, false);
+            locationCallback = null;
+            locationOrigin = null;
+        }
     }
 
-    private void sendMessage() {
-        if (requestInProgress) {
-            return;
-        }
-        String text = messageInput.getText().toString().trim();
-        if (text.isEmpty()) {
-            return;
-        }
-        String apiKey;
+    private void showSettings() {
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        int padding = (int) (20 * getResources().getDisplayMetrics().density);
+        fields.setPadding(padding, padding / 2, padding, 0);
+
+        EditText keyInput = new EditText(this);
+        keyInput.setSingleLine(true);
+        keyInput.setHint("NVIDIA API key");
+        keyInput.setInputType(129);
         try {
-            apiKey = readApiKey();
+            String existingKey = readApiKey();
+            if (!existingKey.isEmpty()) {
+                keyInput.setText(existingKey);
+                keyInput.setSelection(existingKey.length());
+            }
         } catch (Exception e) {
-            showError("Saved API key read nahi ho saki. Settings se key dobara save karein.");
-            return;
+            showMessage("Saved API key cannot be read. Save it again to continue.");
         }
-        if (apiKey.isEmpty()) {
-            showApiKeyDialog();
-            return;
-        }
+        fields.addView(keyInput);
 
-        conversation.add(new ChatMessage("user", text));
-        saveConversation();
-        messageInput.setText("");
-        addBubble("user", text);
-        TextView waiting = label("Soch raha hoon...", 14, MUTED);
-        waiting.setPadding(dp(10), dp(10), dp(10), dp(10));
-        chatMessages.addView(waiting);
-        scrollToBottom();
-        requestInProgress = true;
-        sendButton.setEnabled(false);
+        EditText modelInput = new EditText(this);
+        modelInput.setSingleLine(true);
+        modelInput.setHint("NVIDIA model ID");
+        modelInput.setText(getModel());
+        fields.addView(modelInput);
 
-        List<ChatMessage> requestMessages = new ArrayList<>(conversation);
-        int requestGeneration = chatGeneration;
-        executor.execute(() -> {
-            try {
-                String answer = requestNvidia(apiKey, getModel(), requestMessages);
-                runOnUiThread(() -> {
-                    if (requestGeneration != chatGeneration) {
-                        return;
-                    }
-                    chatMessages.removeView(waiting);
-                    conversation.add(new ChatMessage("assistant", answer));
-                    saveConversation();
-                    addBubble("assistant", answer);
-                    requestInProgress = false;
-                    sendButton.setEnabled(true);
-                    scrollToBottom();
-                });
-            } catch (Exception e) {
-                String message = e.getMessage() == null ? "Unknown error" : e.getMessage();
-                runOnUiThread(() -> {
-                    if (requestGeneration != chatGeneration) {
-                        return;
-                    }
-                    chatMessages.removeView(waiting);
-                    showError(message);
-                    requestInProgress = false;
-                    sendButton.setEnabled(true);
-                });
-            }
-        });
-    }
-
-    private String requestNvidia(String apiKey, String model, List<ChatMessage> messages)
-            throws Exception {
-        HttpURLConnection connection = null;
-        try {
-            URL url = new URL("https://integrate.api.nvidia.com/v1/chat/completions");
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setRequestMethod("POST");
-            connection.setConnectTimeout(20000);
-            connection.setReadTimeout(90000);
-            connection.setRequestProperty("Authorization", "Bearer " + apiKey);
-            connection.setRequestProperty("Content-Type", "application/json");
-            connection.setDoOutput(true);
-
-            JSONArray messageArray = new JSONArray();
-            int first = Math.max(0, messages.size() - 20);
-            for (int i = first; i < messages.size(); i++) {
-                ChatMessage message = messages.get(i);
-                JSONObject item = new JSONObject();
-                item.put("role", message.role);
-                item.put("content", message.content);
-                messageArray.put(item);
-            }
-            JSONObject body = new JSONObject();
-            body.put("model", model);
-            body.put("messages", messageArray);
-            body.put("temperature", 0.7);
-            body.put("max_tokens", 2048);
-
-            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-            connection.setFixedLengthStreamingMode(bytes.length);
-            try (OutputStream output = connection.getOutputStream()) {
-                output.write(bytes);
-            }
-
-            int status = connection.getResponseCode();
-            InputStream response = status >= 200 && status < 300
-                    ? connection.getInputStream() : connection.getErrorStream();
-            String responseText = readAll(response);
-            if (status < 200 || status >= 300) {
-                throw new Exception("NVIDIA API (" + status + "): " + responseText);
-            }
-            JSONObject result = new JSONObject(responseText);
-            String answer = result.getJSONArray("choices")
-                    .getJSONObject(0)
-                    .getJSONObject("message")
-                    .getString("content")
-                    .trim();
-            if (answer.isEmpty()) {
-                throw new Exception("NVIDIA API ne khaali jawab diya.");
-            }
-            return answer;
-        } finally {
-            if (connection != null) {
-                connection.disconnect();
-            }
-        }
-    }
-
-    private String readAll(InputStream input) throws Exception {
-        if (input == null) {
-            return "No response body";
-        }
-        try (InputStream stream = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[4096];
-            int count;
-            while ((count = stream.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
-                if (output.size() > 16000) {
-                    break;
-                }
-            }
-            return new String(output.toByteArray(), StandardCharsets.UTF_8);
-        }
-    }
-
-    private void showApiKeyDialog() {
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        input.setHint("nvapi-...");
-        input.setTextColor(TEXT);
-        input.setHintTextColor(MUTED);
-        input.setPadding(dp(16), dp(12), dp(16), dp(12));
         new AlertDialog.Builder(this)
-                .setTitle("NVIDIA API key")
-                .setMessage("Key is device par Android Keystore se encrypted rahegi.")
-                .setView(input)
+                .setTitle("Ultron settings")
+                .setMessage("Your key is encrypted on this device with Android Keystore.")
+                .setView(fields)
                 .setNegativeButton("Cancel", null)
-                .setNeutralButton("Model", (dialog, which) -> showModelDialog())
                 .setPositiveButton("Save", (dialog, which) -> {
-                    String key = input.getText().toString().trim();
-                    if (key.isEmpty()) {
-                        showError("API key khaali nahi ho sakti.");
+                    String key = keyInput.getText().toString().trim();
+                    String model = modelInput.getText().toString().trim();
+                    if (key.isEmpty() || model.isEmpty()) {
+                        showMessage("Enter both an NVIDIA API key and model ID.");
                         return;
                     }
                     try {
                         saveApiKey(key);
-                        Toast.makeText(this, "API key encrypted form mein save ho gayi", Toast.LENGTH_SHORT).show();
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                                .putString("model", model).apply();
+                        runJavaScript("if(window.Native){localStorage.removeItem('nvKey');}"
+                                + "if(typeof nvModelChanged==='function')nvModelChanged("
+                                + JSONObject.quote(model) + ")");
+                        showMessage("NVIDIA settings saved.");
                     } catch (Exception e) {
-                        showError("API key save nahi ho saki: " + e.getMessage());
+                        showMessage("Could not save the API key: " + e.getMessage());
                     }
                 })
                 .show();
     }
 
-    private void showModelDialog() {
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setText(getModel());
-        input.setTextColor(TEXT);
-        input.setHintTextColor(MUTED);
-        input.setPadding(dp(16), dp(12), dp(16), dp(12));
-        new AlertDialog.Builder(this)
-                .setTitle("NVIDIA model ID")
-                .setMessage("NVIDIA API par available model ID daalein.")
-                .setView(input)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", (dialog, which) -> {
-                    String model = input.getText().toString().trim();
-                    if (model.isEmpty()) {
-                        showError("Model ID khaali nahi ho sakti.");
-                        return;
-                    }
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putString("model", model).apply();
-                    modelLabel.setText(model);
-                })
-                .show();
+    private void requestNvidia(String id, String body) {
+        final String key;
+        try {
+            key = readApiKey();
+        } catch (Exception e) {
+            deliverResponse(id, 0, "Saved API key cannot be decrypted. Please save it again.");
+            return;
+        }
+        if (key.isEmpty()) {
+            deliverResponse(id, 401, "Add your NVIDIA API key using the NVIDIA Key button.");
+            return;
+        }
+
+        requests.execute(() -> {
+            HttpURLConnection connection = null;
+            int status = 0;
+            String responseText;
+            try {
+                JSONObject requestBody = new JSONObject(body);
+                requestBody.put("model", getModel());
+                URL url = new URL("https://integrate.api.nvidia.com/v1/chat/completions");
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setRequestMethod("POST");
+                connection.setConnectTimeout(30000);
+                connection.setReadTimeout(120000);
+                connection.setRequestProperty("Authorization", "Bearer " + key);
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setDoOutput(true);
+                byte[] bytes = requestBody.toString().getBytes(StandardCharsets.UTF_8);
+                connection.setFixedLengthStreamingMode(bytes.length);
+                try (OutputStream output = connection.getOutputStream()) {
+                    output.write(bytes);
+                }
+                status = connection.getResponseCode();
+                InputStream stream = status < 400
+                        ? connection.getInputStream() : connection.getErrorStream();
+                responseText = readResponse(stream);
+            } catch (Exception e) {
+                responseText = e.getMessage() == null ? e.toString() : e.getMessage();
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+            deliverResponse(id, status, responseText);
+        });
+    }
+
+    private String readResponse(InputStream stream) throws Exception {
+        if (stream == null) {
+            return "The NVIDIA API returned an empty response.";
+        }
+        try (InputStream input = stream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+                if (output.size() > 1_000_000) {
+                    throw new Exception("The NVIDIA API response exceeded the size limit.");
+                }
+            }
+            return output.toString(StandardCharsets.UTF_8.name());
+        }
+    }
+
+    private void deliverResponse(String id, int status, String text) {
+        if (id == null || !id.matches("[A-Za-z0-9_-]{1,80}")) {
+            return;
+        }
+        String encoded = Base64.encodeToString(
+                text.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        runJavaScript("if(window.nvDone)nvDone("
+                + JSONObject.quote(id) + "," + status + "," + JSONObject.quote(encoded) + ")");
+    }
+
+    private void runJavaScript(String script) {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(script, null);
+            }
+        });
     }
 
     private void saveApiKey(String value) throws Exception {
-        SecretKey key = getOrCreateEncryptionKey();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, key);
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateEncryptionKey());
         byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
         ByteArrayOutputStream data = new ByteArrayOutputStream();
         data.write(cipher.getIV());
@@ -388,10 +287,10 @@ public class MainActivity extends Activity {
             return "";
         }
         byte[] data = Base64.decode(stored, Base64.NO_WRAP);
-        byte[] iv = new byte[12];
-        if (data.length <= iv.length) {
-            throw new Exception("Encrypted key data is invalid.");
+        if (data.length <= 12) {
+            throw new Exception("Encrypted API key data is invalid.");
         }
+        byte[] iv = new byte[12];
         System.arraycopy(data, 0, iv, 0, iv.length);
         byte[] encrypted = new byte[data.length - iv.length];
         System.arraycopy(data, iv.length, encrypted, 0, encrypted.length);
@@ -421,100 +320,251 @@ public class MainActivity extends Activity {
                 .getString("model", DEFAULT_MODEL);
     }
 
-    private void startNewChat() {
-        chatGeneration++;
-        requestInProgress = false;
-        sendButton.setEnabled(true);
-        conversation.clear();
-        saveConversation();
-        renderConversation();
-    }
+    private void startSpeechRecognition(String language) {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            notifySpeechState("idle", "unavailable");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            pendingSpeechLanguage = language;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},
+                    AUDIO_PERMISSION_REQUEST);
+            return;
+        }
+        if (speechRecognizer != null) {
+            speechRecognizer.destroy();
+        }
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        speechRecognizer.setRecognitionListener(new RecognitionListener() {
+            @Override
+            public void onReadyForSpeech(Bundle params) {
+                notifySpeechState("listening", "");
+            }
 
-    private void loadConversation() {
-        String serialized = getSharedPreferences(PREFS, MODE_PRIVATE)
-                .getString(HISTORY_KEY, "[]");
-        try {
-            JSONArray array = new JSONArray(serialized);
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject item = array.getJSONObject(i);
-                String role = item.getString("role");
-                if ("user".equals(role) || "assistant".equals(role)) {
-                    conversation.add(new ChatMessage(role, item.getString("content")));
+            @Override
+            public void onBeginningOfSpeech() { }
+
+            @Override
+            public void onRmsChanged(float rmsdB) { }
+
+            @Override
+            public void onBufferReceived(byte[] buffer) { }
+
+            @Override
+            public void onEndOfSpeech() { }
+
+            @Override
+            public void onError(int error) {
+                String reason = error == SpeechRecognizer.ERROR_NO_MATCH
+                        || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                        || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+                        ? "time_limit" : error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                        ? "upstream_error" : "stopped";
+                notifySpeechState("idle", reason);
+            }
+
+            @Override
+            public void onResults(Bundle results) {
+                ArrayList<String> matches = results == null ? null
+                        : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (matches != null && !matches.isEmpty()) {
+                    runJavaScript("if(window.ultronSpeechFinal)ultronSpeechFinal("
+                            + JSONObject.quote(matches.get(0)) + ")");
+                }
+                notifySpeechState("idle", "time_limit");
+            }
+
+            @Override
+            public void onPartialResults(Bundle results) {
+                ArrayList<String> matches = results == null ? null
+                        : results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (matches != null && !matches.isEmpty()) {
+                    runJavaScript("if(window.ultronSpeechPartial)ultronSpeechPartial("
+                            + JSONObject.quote(matches.get(0)) + ")");
                 }
             }
-        } catch (Exception e) {
-            conversation.clear();
-            showError("Pichhli chat load nahi ho saki.");
+
+            @Override
+            public void onEvent(int eventType, Bundle params) { }
+        });
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        if (language != null && !language.isEmpty()) {
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, language);
         }
+        speechRecognizer.startListening(intent);
     }
 
-    private void saveConversation() {
-        try {
-            JSONArray array = new JSONArray();
-            for (ChatMessage message : conversation) {
-                JSONObject item = new JSONObject();
-                item.put("role", message.role);
-                item.put("content", message.content);
-                array.put(item);
-            }
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putString(HISTORY_KEY, array.toString()).apply();
-        } catch (Exception e) {
-            showError("Chat history save nahi ho saki.");
-        }
+    private void notifySpeechState(String state, String reason) {
+        runJavaScript("if(window.ultronSpeechState)ultronSpeechState("
+                + JSONObject.quote(state) + "," + JSONObject.quote(reason) + ")");
     }
 
-    private void showError(String text) {
-        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
-    }
-
-    private void scrollToBottom() {
-        chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
-    }
-
-    private Button smallButton(String text) {
-        Button button = new Button(this);
-        button.setText(text);
-        button.setTextColor(TEXT);
-        button.setTextSize(12);
-        button.setAllCaps(false);
-        button.setPadding(dp(8), 0, dp(8), 0);
-        return button;
-    }
-
-    private TextView label(String text, int size, int color) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        return view;
-    }
-
-    private android.graphics.drawable.GradientDrawable roundRect(int color, int radius) {
-        android.graphics.drawable.GradientDrawable drawable =
-                new android.graphics.drawable.GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(radius);
-        return drawable;
-    }
-
-    private int dp(int value) {
-        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    private void showMessage(String message) {
+        runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
     }
 
     @Override
     protected void onDestroy() {
-        executor.shutdown();
+        if (webView != null) {
+            webView.removeJavascriptInterface("Native");
+            webView.destroy();
+            webView = null;
+        }
+        if (textToSpeech != null) {
+            textToSpeech.stop();
+            textToSpeech.shutdown();
+        }
+        if (speechRecognizer != null) {
+            speechRecognizer.destroy();
+        }
+        requests.shutdown();
         super.onDestroy();
     }
 
-    private static final class ChatMessage {
-        final String role;
-        final String content;
+    private final class NativeBridge {
+        @JavascriptInterface
+        public boolean hasApiKey() {
+            return !getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getString("api_key", "").isEmpty();
+        }
 
-        ChatMessage(String role, String content) {
-            this.role = role;
-            this.content = content;
+        @JavascriptInterface
+        public String getModel() {
+            return MainActivity.this.getModel();
+        }
+
+        @JavascriptInterface
+        public void showSettings() {
+            runOnUiThread(MainActivity.this::showSettings);
+        }
+
+        @JavascriptInterface
+        public void post(String id, String body) {
+            requestNvidia(id, body);
+        }
+
+        @JavascriptInterface
+        public void speak(String text, float rate, float pitch, String language) {
+            runOnUiThread(() -> {
+                if (textToSpeech == null) {
+                    return;
+                }
+                Locale locale = Locale.forLanguageTag(language);
+                int result = textToSpeech.setLanguage(locale);
+                textToSpeech.setSpeechRate(Math.max(0.5f, Math.min(2f, rate)));
+                textToSpeech.setPitch(Math.max(0.5f, Math.min(2f, pitch)));
+                if (result != TextToSpeech.LANG_MISSING_DATA
+                        && result != TextToSpeech.LANG_NOT_SUPPORTED) {
+                    textToSpeech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ultron");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stop() {
+            runOnUiThread(() -> {
+                if (textToSpeech != null) {
+                    textToSpeech.stop();
+                }
+
+                @JavascriptInterface
+                public void startListening(String language) {
+                    runOnUiThread(() -> startSpeechRecognition(language));
+                }
+
+                @JavascriptInterface
+                public void stopListening() {
+                    runOnUiThread(() -> {
+                        if (speechRecognizer != null) {
+                            speechRecognizer.stopListening();
+                        }
+                        notifySpeechState("idle", "stopped");
+                    });
+                }
+            });
+        }
+    }
+
+    private final class AppChromeClient extends WebChromeClient {
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                         FileChooserParams params) {
+            if (fileCallback != null) {
+                fileCallback.onReceiveValue(null);
+            }
+            fileCallback = callback;
+            try {
+                Intent intent = params.createIntent();
+                startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                return true;
+            } catch (ActivityNotFoundException e) {
+                fileCallback = null;
+                callback.onReceiveValue(null);
+                showMessage("No photo picker is available on this device.");
+                return false;
+            }
+        }
+
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String origin,
+                                                        GeolocationPermissions.Callback callback) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                    || (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED)
+                    || (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED)) {
+                callback.invoke(origin, true, false);
+                return;
+            }
+            locationOrigin = origin;
+            locationCallback = callback;
+            requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+            }, LOCATION_PERMISSION_REQUEST);
+        }
+    }
+
+    private final class AppWebViewClient extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri uri = request.getUrl();
+            if ("file".equals(uri.getScheme())
+                    && "/android_asset/index.html".equals(uri.getPath())) {
+                return false;
+            }
+            return openExternalLink(uri);
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, String url) {
+            Uri uri = Uri.parse(url);
+            if ("file".equals(uri.getScheme())
+                    && "/android_asset/index.html".equals(uri.getPath())) {
+                return false;
+            }
+            return openExternalLink(uri);
+        }
+
+        private boolean openExternalLink(Uri uri) {
+            String scheme = uri.getScheme();
+            if (scheme == null || "javascript".equalsIgnoreCase(scheme)
+                    || "file".equalsIgnoreCase(scheme)
+                    || "content".equalsIgnoreCase(scheme)) {
+                return true;
+            }
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+            } catch (ActivityNotFoundException e) {
+                showMessage("No app can open this link.");
+            }
+            return true;
         }
     }
 }

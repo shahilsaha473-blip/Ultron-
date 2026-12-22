@@ -1,17 +1,17 @@
 # Ultron AI
 
-An Android chat app for NVIDIA's OpenAI-compatible chat-completions API.
+An Android personal assistant powered by NVIDIA's OpenAI-compatible chat-completions API.
 
 ## Features
 
-- Chat with a configurable NVIDIA model.
-- Keep the current conversation on the device between launches.
+- Chat, voice input/output, photo picking, location sharing, and timers.
+- Save memories and contacts, configure app access, and add assistant tools.
+- Keep settings and chat history on the device.
 - Store the NVIDIA API key encrypted with AES-GCM using Android Keystore.
-- Start a fresh conversation at any time.
 
-On first launch, tap **API key**, enter your NVIDIA API key, and select a model ID available to your NVIDIA API account. The default model is `meta/llama-3.1-8b-instruct`; change it with **API key → Model** if that model is unavailable to your account.
+Tap **NVIDIA Key** in the app, enter your NVIDIA API key, and save the model ID. The default model is `nvidia/nemotron-3-super-120b-a12b`.
 
-The key is not included in the APK or repository. It is encrypted locally on the device, then sent to NVIDIA over HTTPS for each request. Chat messages are stored in the app's private local preferences.
+The API key is not included in the APK or repository. It stays encrypted in Android's private app storage and is sent to NVIDIA over HTTPS for requests. NVIDIA account access and model availability are required. The app's supplied assistant interface also contains optional JavaScript tool plugins; only run plugin code you trust.
 
 ## Build
 
