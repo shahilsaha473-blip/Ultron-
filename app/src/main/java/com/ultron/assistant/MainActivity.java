@@ -613,13 +613,13 @@ public class MainActivity extends Activity {
                 if (speechRecognizer != null) {
                     speechRecognizer.stopListening();
                 }
-
-                @JavascriptInterface
-                public void saveTextFile(String contents, String filename) {
-                    MainActivity.this.saveTextFile(contents, filename);
-                }
                 notifySpeechState("idle", "stopped");
             });
+        }
+
+        @JavascriptInterface
+        public void saveTextFile(String contents, String filename) {
+            MainActivity.this.saveTextFile(contents, filename);
         }
     }
 
