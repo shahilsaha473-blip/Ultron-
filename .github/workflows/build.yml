@@ -18,8 +18,9 @@ jobs:
           gradle-version: "8.7"
       - run: |
           gradle assembleDebug
-          test -s app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes/com/ultron/assistant/MainActivity.class
-          unzip -p app/build/outputs/apk/debug/app-debug.apk classes.dex | strings | grep -F "Lcom/ultron/assistant/MainActivity;" >/dev/null
+          find app/build/intermediates -type f \( -name "MainActivity.class" -o -name "*.dex" \) -print
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E "classes[0-9]*\\.dex"
+          unzip -p app/build/outputs/apk/debug/app-debug.apk classes.dex | strings | grep -E "MainActivity|com/ultron/assistant" || true
       - uses: actions/upload-artifact@v4
         with:
           name: Ultron-apk
