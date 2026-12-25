@@ -19,8 +19,15 @@ jobs:
       - run: |
           gradle assembleDebug
           find app/build/intermediates -type f \( -name "MainActivity.class" -o -name "*.dex" \) -print
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E "classes[0-9]*\\.dex"
-          unzip -p app/build/outputs/apk/debug/app-debug.apk classes.dex | strings | grep -E "MainActivity|com/ultron/assistant" || true
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          dex_files=$(unzip -Z1 "$apk" | grep -E '^classes[0-9]*\.dex$')
+          printf '%s\n' "$dex_files"
+          printf '%s\n' "$dex_files" | while IFS= read -r dex; do
+            unzip -p "$apk" "$dex" | strings
+          done | grep -q 'Lcom/ultron/assistant/MainActivity;' || {
+            echo "MainActivity is missing from the APK DEX files."
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Ultron-apk
