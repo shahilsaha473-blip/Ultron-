@@ -59,6 +59,7 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
     private static final String RETIRED_MODEL = "nvidia/nemotron-3-super-120b-a12b";
     private static final int FILE_CHOOSER_REQUEST = 12;
+    private static final int SAVE_PAPER_REQUEST = 15;
     private static final int LOCATION_PERMISSION_REQUEST = 13;
     private static final int AUDIO_PERMISSION_REQUEST = 14;
 
@@ -71,6 +72,7 @@ public class MainActivity extends Activity {
     private GeolocationPermissions.Callback locationCallback;
     private String locationOrigin;
     private String pendingSpeechLanguage;
+    private String pendingPaper;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -109,6 +111,22 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == SAVE_PAPER_REQUEST) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try (OutputStream output = getContentResolver().openOutputStream(data.getData())) {
+                    if (output == null) {
+                        throw new java.io.IOException("Could not open the selected file.");
+                    }
+                    output.write((pendingPaper == null ? "" : pendingPaper)
+                            .getBytes(StandardCharsets.UTF_8));
+                    showMessage("Question paper saved.");
+                } catch (Exception e) {
+                    showMessage("Could not save the question paper: " + e.getMessage());
+                }
+            }
+            pendingPaper = null;
+            return;
+        }
         if (requestCode != FILE_CHOOSER_REQUEST || fileCallback == null) {
             return;
         }
@@ -425,6 +443,27 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
     }
 
+    private void saveTextFile(String contents, String filename) {
+        if (contents == null || contents.length() > 1_000_000) {
+            showMessage("Question paper is too large to save.");
+            return;
+        }
+        runOnUiThread(() -> {
+            pendingPaper = contents;
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_TITLE,
+                    filename == null || filename.isEmpty() ? "studysena-paper.txt" : filename);
+            try {
+                startActivityForResult(intent, SAVE_PAPER_REQUEST);
+            } catch (ActivityNotFoundException e) {
+                pendingPaper = null;
+                showMessage("No file picker is available on this device.");
+            }
+        });
+    }
+
     private String getAvailableVoices() {
         if (!textToSpeechReady || textToSpeech == null) {
             return "[]";
@@ -573,6 +612,11 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (speechRecognizer != null) {
                     speechRecognizer.stopListening();
+                }
+
+                @JavascriptInterface
+                public void saveTextFile(String contents, String filename) {
+                    MainActivity.this.saveTextFile(contents, filename);
                 }
                 notifySpeechState("idle", "stopped");
             });
