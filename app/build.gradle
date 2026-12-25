@@ -6,6 +6,10 @@ android {
     namespace "com.ultron.assistant"
     compileSdk 35
 
+    sourceSets {
+        main.java.srcDirs = ["src/main/java"]
+    }
+
     defaultConfig {
         applicationId "com.ultron.assistant"
         minSdk 23
